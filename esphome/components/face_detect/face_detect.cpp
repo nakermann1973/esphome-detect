@@ -16,6 +16,7 @@
 #include "img_converters.h"
 
 #include "esp_heap_caps.h"
+#include <freertos/idf_additions.h>
 
 #include <cstring>
 
@@ -41,11 +42,19 @@ void FaceDetect::setup() {
   if (!this->model_ready_) {
     ESP_LOGE(TAG, "Failed to create HumanFaceDetect model");
     this->mark_failed();
-  } else {
-    ESP_LOGI(TAG, "HumanFaceDetect model created (yaml model: %s)", this->model_name_.c_str());
-    if (this->model_text_sensor_ != nullptr) {
-      this->model_text_sensor_->publish_state(this->model_name_);
-    }
+    return;
+  }
+  if (xTaskCreatePinnedToCoreWithCaps(&FaceDetect::worker_task_, "face_detect", 16384, this, 3,
+                                      &this->worker_task_handle_, 1,
+                                      MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) != pdPASS) {
+    ESP_LOGE(TAG, "Failed to create face_detect worker task");
+    this->model_ready_ = false;
+    this->mark_failed();
+    return;
+  }
+  ESP_LOGI(TAG, "HumanFaceDetect model created (yaml model: %s)", this->model_name_.c_str());
+  if (this->model_text_sensor_ != nullptr) {
+    this->model_text_sensor_->publish_state(this->model_name_);
   }
 }
 
@@ -90,30 +99,61 @@ bool FaceDetect::ensure_conv_buf_(size_t size) {
 }
 
 void FaceDetect::on_camera_image(const std::shared_ptr<camera::CameraImage> &image) {
-  if (!this->model_ready_) {
+  if (!this->model_ready_ || this->worker_task_handle_ == nullptr) {
     return;
   }
   const uint32_t now = millis();
   if (now - this->last_run_ < this->throttle_ms_) {
     return;
   }
-  this->pending_image_ = image;
+  {
+    LockGuard lock(this->mutex_);
+    if (this->worker_busy_) {
+      return;
+    }
+    this->pending_image_ = image;
+    this->last_run_ = now;
+    this->worker_busy_ = true;
+  }
+  xTaskNotifyGive(this->worker_task_handle_);
+}
+
+void FaceDetect::worker_task_(void *param) { static_cast<FaceDetect *>(param)->worker_loop_(); }
+
+void FaceDetect::worker_loop_() {
+  for (;;) {
+    ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+    std::shared_ptr<camera::CameraImage> image;
+    {
+      LockGuard lock(this->mutex_);
+      image = std::move(this->pending_image_);
+    }
+    if (image != nullptr) {
+      this->run_inference_(std::move(image));
+    }
+    LockGuard lock(this->mutex_);
+    this->worker_busy_ = false;
+  }
 }
 
 void FaceDetect::loop() {
-  if (!this->model_ready_ || this->pending_image_ == nullptr) {
-    return;
+  DetectionResult result;
+  {
+    LockGuard lock(this->mutex_);
+    if (!this->pending_result_.valid) {
+      return;
+    }
+    result = this->pending_result_;
+    this->pending_result_.valid = false;
   }
-  const uint32_t now = App.get_loop_component_start_time();
-  if (now - this->last_run_ < this->throttle_ms_) {
-    return;
+  if (this->score_ != nullptr) {
+    this->score_->publish_state(result.has_any ? result.best_score : 0.0f);
   }
-  this->last_run_ = now;
-  auto image = this->pending_image_;
-  this->pending_image_.reset();
-  // Moved in so inference can release the driver fb before the slow model
-  // runs (keeps fb_count: 2 pool + API streaming flowing).
-  this->run_inference_(std::move(image));
+  if (result.count == 0) {
+    this->publish_no_face_();
+  } else {
+    this->publish_face_(result.best, result.count);
+  }
 }
 
 // Takes ownership: the driver fb is returned to the pool before inference
@@ -205,15 +245,10 @@ bool FaceDetect::detect_and_publish_(dl::image::img_t &img) {
       break;
     }
   }
-  // Score always reflects the latest frame: max candidate score, or 0 when
-  // the model found nothing (distinguishes clean negative from stall).
-  if (this->score_ != nullptr) {
-    this->score_->publish_state(has_any ? best_score : 0.0f);
-  }
-  if (count == 0) {
-    this->publish_no_face_();
-  } else {
-    this->publish_face_(best, count);
+  {
+    LockGuard lock(this->mutex_);
+    this->pending_result_ = {true, has_any, best_score, count, best};
+    App.wake_loop_threadsafe();
   }
   return true;
 }

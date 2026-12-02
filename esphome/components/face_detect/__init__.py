@@ -94,6 +94,7 @@ async def to_code(config: ConfigType) -> None:
     model = config[CONF_MODEL]
     for symbol in MODEL_SDKCONFIG[model]:
         esp32.add_idf_sdkconfig_option(symbol, True)
+    esp32.add_idf_sdkconfig_option("CONFIG_SPIRAM_ALLOW_STACK_EXTERNAL_MEMORY", True)
 
     # Allow any 3.3.x >= 3.3.8 so standalone builds coexist with esp-sr 2.6.0 (~3.3.12).
     esp32.add_idf_component(name="espressif/esp-dl", ref="~3.3.8")

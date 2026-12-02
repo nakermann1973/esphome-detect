@@ -6,6 +6,8 @@
 #include <cstdint>
 #include <memory>
 #include <string>
+#include <freertos/FreeRTOS.h>
+#include <freertos/task.h>
 #include "esphome/core/automation.h"
 #include "esphome/core/component.h"
 #include "esphome/core/helpers.h"
@@ -30,6 +32,14 @@ struct FaceBox {
   float w{0};
   float h{0};
   float score{0};
+};
+
+struct DetectionResult {
+  bool valid{false};
+  bool has_any{false};
+  float best_score{0.0f};
+  int count{0};
+  FaceBox best{};
 };
 
 class FaceDetect : public Component, public camera::CameraListener {
@@ -62,6 +72,8 @@ class FaceDetect : public Component, public camera::CameraListener {
   }
 
  protected:
+  static void worker_task_(void *param);
+  void worker_loop_();
   // Takes ownership of the frame; releases the driver fb before inference.
   bool run_inference_(std::shared_ptr<camera::CameraImage> image);
   bool detect_and_publish_(dl::image::img_t &img);
@@ -88,7 +100,11 @@ class FaceDetect : public Component, public camera::CameraListener {
 
   CallbackManager<void(float, float, float, float, float, int)> face_callback_;
 
+  Mutex mutex_;
   std::shared_ptr<camera::CameraImage> pending_image_;
+  DetectionResult pending_result_{};
+  bool worker_busy_{false};
+  TaskHandle_t worker_task_handle_{nullptr};
   uint32_t last_run_{0};
   bool model_ready_{false};
   bool warned_format_{false};
