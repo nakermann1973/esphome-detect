@@ -23,6 +23,7 @@ CONF_CONFIDENCE_THRESHOLD = "confidence_threshold"
 CONF_ON_FACE = "on_face"
 CONF_MAX_BOXES = "max_boxes"
 CONF_MODEL = "model"
+CONF_ENABLED = "enabled"
 
 MODEL_MSRMNP = "msrmnp"
 MODEL_ESPDET_224 = "espdet_224"
@@ -66,6 +67,7 @@ CONFIG_SCHEMA = cv.All(
                     MODEL_ESPDET_416: MODEL_ESPDET_416,
                 }
             ),
+            cv.Optional(CONF_ENABLED, default=True): cv.boolean,
             cv.Optional(CONF_ON_FACE): automation.validate_automation(
                 {
                     cv.GenerateID(CONF_TRIGGER_ID): cv.declare_id(FaceDetectedTrigger),
@@ -90,6 +92,7 @@ async def to_code(config: ConfigType) -> None:
     cg.add(var.set_throttle(config[CONF_THROTTLE]))
     cg.add(var.set_max_boxes(config[CONF_MAX_BOXES]))
     cg.add(var.set_model_name(config[CONF_MODEL]))
+    cg.add(var.set_enabled(config[CONF_ENABLED]))
 
     model = config[CONF_MODEL]
     for symbol in MODEL_SDKCONFIG[model]:

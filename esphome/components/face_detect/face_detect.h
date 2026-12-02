@@ -2,6 +2,7 @@
 
 #ifdef USE_ESP32
 
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -15,6 +16,9 @@
 #include "esphome/components/camera/camera.h"
 #include "esphome/components/sensor/sensor.h"
 #include "esphome/components/text_sensor/text_sensor.h"
+#ifdef USE_SWITCH
+#include "esphome/components/switch/switch.h"
+#endif
 
 #include "esphome/components/esp32_camera/esp32_camera.h"
 
@@ -55,6 +59,8 @@ class FaceDetect : public Component, public camera::CameraListener {
   void set_throttle(uint32_t throttle_ms) { this->throttle_ms_ = throttle_ms; }
   void set_max_boxes(uint8_t max_boxes) { this->max_boxes_ = max_boxes; }
   void set_model_name(const std::string &name) { this->model_name_ = name; }
+  void set_enabled(bool enabled);
+  bool is_enabled() const { return this->enabled_.load(std::memory_order_relaxed); }
 
   void set_presence_binary_sensor(binary_sensor::BinarySensor *s) { this->presence_ = s; }
   void set_box_x_sensor(sensor::Sensor *s) { this->box_x_ = s; }
@@ -64,6 +70,9 @@ class FaceDetect : public Component, public camera::CameraListener {
   void set_score_sensor(sensor::Sensor *s) { this->score_ = s; }
   void set_count_sensor(sensor::Sensor *s) { this->count_ = s; }
   void set_model_text_sensor(text_sensor::TextSensor *s) { this->model_text_sensor_ = s; }
+#ifdef USE_SWITCH
+  void set_enabled_switch(switch_::Switch *s) { this->enabled_switch_ = s; }
+#endif
 
   void on_camera_image(const std::shared_ptr<camera::CameraImage> &image) override;
 
@@ -97,6 +106,9 @@ class FaceDetect : public Component, public camera::CameraListener {
   sensor::Sensor *score_{nullptr};
   sensor::Sensor *count_{nullptr};
   text_sensor::TextSensor *model_text_sensor_{nullptr};
+#ifdef USE_SWITCH
+  switch_::Switch *enabled_switch_{nullptr};
+#endif
 
   CallbackManager<void(float, float, float, float, float, int)> face_callback_;
 
@@ -105,6 +117,7 @@ class FaceDetect : public Component, public camera::CameraListener {
   DetectionResult pending_result_{};
   bool worker_busy_{false};
   TaskHandle_t worker_task_handle_{nullptr};
+  std::atomic<bool> enabled_{true};
   uint32_t last_run_{0};
   bool model_ready_{false};
   bool warned_format_{false};
@@ -113,6 +126,13 @@ class FaceDetect : public Component, public camera::CameraListener {
   uint8_t *conv_buf_{nullptr};
   size_t conv_buf_size_{0};
 };
+
+#ifdef USE_SWITCH
+class FaceDetectSwitch : public switch_::Switch, public Parented<FaceDetect> {
+ protected:
+  void write_state(bool state) override { this->parent_->set_enabled(state); }
+};
+#endif
 
 class FaceDetectedTrigger : public Trigger<float, float, float, float, float, int> {
  public:

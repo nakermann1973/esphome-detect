@@ -56,6 +56,29 @@ void FaceDetect::setup() {
   if (this->model_text_sensor_ != nullptr) {
     this->model_text_sensor_->publish_state(this->model_name_);
   }
+#ifdef USE_SWITCH
+  if (this->enabled_switch_ != nullptr) {
+    if (auto initial = this->enabled_switch_->get_initial_write_state()) {
+      this->set_enabled(*initial);
+    } else {
+      this->enabled_switch_->publish_state(this->is_enabled());
+    }
+  }
+#endif
+}
+
+void FaceDetect::set_enabled(bool enabled) {
+  this->enabled_.store(enabled, std::memory_order_release);
+  if (!enabled) {
+    LockGuard lock(this->mutex_);
+    this->pending_image_.reset();
+    this->pending_result_.valid = false;
+  }
+#ifdef USE_SWITCH
+  if (this->enabled_switch_ != nullptr) {
+    this->enabled_switch_->publish_state(enabled);
+  }
+#endif
 }
 
 FaceDetect::~FaceDetect() {
@@ -99,7 +122,8 @@ bool FaceDetect::ensure_conv_buf_(size_t size) {
 }
 
 void FaceDetect::on_camera_image(const std::shared_ptr<camera::CameraImage> &image) {
-  if (!this->model_ready_ || this->worker_task_handle_ == nullptr) {
+  if (!this->model_ready_ || !this->enabled_.load(std::memory_order_relaxed) ||
+      this->worker_task_handle_ == nullptr) {
     return;
   }
   const uint32_t now = millis();
@@ -145,6 +169,9 @@ void FaceDetect::loop() {
     }
     result = this->pending_result_;
     this->pending_result_.valid = false;
+  }
+  if (!this->enabled_.load(std::memory_order_relaxed)) {
+    return;
   }
   if (this->score_ != nullptr) {
     this->score_->publish_state(result.has_any ? result.best_score : 0.0f);
@@ -247,8 +274,10 @@ bool FaceDetect::detect_and_publish_(dl::image::img_t &img) {
   }
   {
     LockGuard lock(this->mutex_);
-    this->pending_result_ = {true, has_any, best_score, count, best};
-    App.wake_loop_threadsafe();
+    if (this->enabled_.load(std::memory_order_acquire)) {
+      this->pending_result_ = {true, has_any, best_score, count, best};
+      App.wake_loop_threadsafe();
+    }
   }
   return true;
 }
@@ -300,6 +329,9 @@ void FaceDetect::dump_config() {
   LOG_SENSOR("  ", "Score", this->score_);
   LOG_SENSOR("  ", "Count", this->count_);
   LOG_TEXT_SENSOR("  ", "Model", this->model_text_sensor_);
+#ifdef USE_SWITCH
+  LOG_SWITCH("  ", "Enabled", this->enabled_switch_);
+#endif
 }
 
 }  // namespace esphome::face_detect
