@@ -95,13 +95,10 @@ async def to_code(config: ConfigType) -> None:
     for symbol in MODEL_SDKCONFIG[model]:
         esp32.add_idf_sdkconfig_option(symbol, True)
 
-    # Proven set from esp-who object_detect lockfile (IDF 5.5.5): esp-dl 3.3.8
-    # satisfies human_face_detect 0.5.0's esp-dl ~3.3.0 requirement.
-    # After changing these, run 'esphome clean' so src/idf_component.yml
-    # and dependencies.lock are regenerated; otherwise the new headers
-    # never reach the compiler (previously masked as runtime mark_failed).
-    esp32.add_idf_component(name="espressif/esp-dl", ref="3.3.8")
+    # Allow any 3.3.x >= 3.3.8 so standalone builds coexist with esp-sr 2.6.0 (~3.3.12).
+    esp32.add_idf_component(name="espressif/esp-dl", ref="~3.3.8")
     esp32.add_idf_component(name="espressif/human_face_detect", ref="0.5.0")
+    esp32.add_src_cmake("idf_build_unset_property(ESPDL_COMPILE_REQS)\n")
 
     for conf in config.get(CONF_ON_FACE, []):
         trigger = cg.new_Pvariable(conf[CONF_TRIGGER_ID], var)
